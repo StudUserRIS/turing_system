@@ -94,16 +94,16 @@ public class NotificationService
 
     /// <summary>
     /// Уведомить пользователя об изменении его профиля (без завершения сессии).
-    /// Применяется при смене ФИО или группы — клиент должен закрыть открытые окна и обновить отображение.
+    /// reason позволяет клиенту отличить переименование группы от реального изменения группы студента.
     /// </summary>
-    public async Task NotifyProfileChangedAsync(int userId, string fullName, string login, string? groupName)
+    public async Task NotifyProfileChangedAsync(int userId, string fullName, string login, string? groupName, string reason = "ProfileChanged")
     {
         var connections = NotificationHub.GetConnectionsByUserId(userId);
         foreach (var conn in connections)
         {
             try
             {
-                await _hub.Clients.Client(conn).SendAsync("ProfileChanged", fullName, login, groupName ?? "");
+                await _hub.Clients.Client(conn).SendAsync("ProfileChanged", fullName, login, groupName ?? "", reason ?? "ProfileChanged");
             }
             catch { }
         }

@@ -11,7 +11,7 @@ namespace Интерпретатор_машины_Тьюринга
         private static string _lastDiagnosticInfo = "SignalR: StartAsync ещё не запускался";
 
         public static event Action<string, string> OnSessionEnded;
-        public static event Action<string, string, string> OnProfileChanged;
+        public static event Action<string, string, string, string> OnProfileChanged;
         public static event Action<int, string, string> OnAssignmentChanged;
         public static event Action<int, string, string> OnSubmissionChanged;
 
@@ -118,9 +118,9 @@ namespace Интерпретатор_машины_Тьюринга
                 try { OnSessionEnded?.Invoke(reason, message); } catch { }
             });
 
-            _connection.On<string, string, string>("ProfileChanged", (fullName, login, group) =>
+            _connection.On<string, string, string, string>("ProfileChanged", (fullName, login, group, reason) =>
             {
-                try { OnProfileChanged?.Invoke(fullName, login, group); } catch { }
+                try { OnProfileChanged?.Invoke(fullName, login, group, reason); } catch { }
             });
 
             _connection.On<int, string, string>("AssignmentChanged", (assignmentId, reason, message) =>
@@ -158,11 +158,6 @@ namespace Интерпретатор_машины_Тьюринга
                 // Если SignalR не поднялся — основной REST-канал продолжит работать.
                 // Пользователь сможет нормально работать в системе, просто не получит
                 // мгновенных push-уведомлений от администратора, пока канал не восстановится.
-                System.Windows.Forms.MessageBox.Show(
-                    "SignalR StartAsync ошибка:\n\n" + _lastDiagnosticInfo + "\n\n" + ex,
-                    "SignalR диагностика",
-                    System.Windows.Forms.MessageBoxButtons.OK,
-                    System.Windows.Forms.MessageBoxIcon.Error);
             }
         }
 

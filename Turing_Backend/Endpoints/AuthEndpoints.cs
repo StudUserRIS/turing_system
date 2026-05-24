@@ -61,6 +61,7 @@ public static class AuthEndpoints
 
             return Results.Ok(new
             {
+                Id = user.Id,
                 SessionId = sessionToken,
                 Role = user.Role,
                 FullName = user.FullName,
@@ -354,14 +355,19 @@ public static class AuthEndpoints
                     $"Логин «{trimmedLogin}» уже занят другим пользователем. Выберите другой логин.");
             }
 
-            if (loginChanged || nameChanged)
+            if (loginChanged)
             {
-                await notify.EndAllSessionsForUserAsync(id, "ProfileDataChanged",
-                    "Данные вашего профиля были изменены. Сессия принудительно завершена.");
+                await notify.EndAllSessionsForUserAsync(id, "LoginChanged",
+                    "Администратор изменил ваш логин. Текущая сессия завершена. Войдите в систему, используя новый логин.");
             }
 
             // Push-обновление таблиц "Преподаватели" и фильтра преподавателей в "Курсах"
             // у всех админов автоматически — без нажатия "🔄 Обновить".
+            else if (nameChanged)
+            {
+                await notify.NotifyProfileChangedAsync(id, normalizedName, trimmedLogin, null, "NameChanged");
+            }
+
             await notify.BroadcastDataChangedAsync("Teacher", "Updated", id);
             return Results.Ok(new { LoginChanged = loginChanged });
         });
@@ -391,13 +397,16 @@ public static class AuthEndpoints
 
             if (role == "Teacher" && target.Role != "Student") return Results.Forbid();
 
+            if (BCrypt.Net.BCrypt.Verify(dto.NewPassword, target.Password))
+                return Results.BadRequest(new { Error = "Новый пароль должен отличаться от текущего пароля пользователя." });
+
             var hash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword);
             await db.ExecuteAsync(
                 "UPDATE Users SET Password = @Hash, Version = Version + 1 WHERE Id = @Id",
                 new { Hash = hash, Id = userId });
 
-            await notify.EndAllSessionsForUserAsync(userId, "ProfileDataChanged",
-                "Данные вашего профиля были изменены. Сессия принудительно завершена.");
+            await notify.EndAllSessionsForUserAsync(userId, "PasswordReset",
+                "Администратор изменил пароль для вашей учётной записи. Текущая сессия завершена. Войдите заново с новым паролем.");
 
             // Push-обновление: таблицы "Студенты" / "Преподаватели" обновятся у всех клиентов.
             string entity = target.Role == "Teacher" ? "Teacher" : "Student";

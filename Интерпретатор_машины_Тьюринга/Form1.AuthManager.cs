@@ -123,23 +123,23 @@ namespace Интерпретатор_машины_Тьюринга
             var settings = ConnectionSettings.Load();
             _api.Configure(settings.ApiBaseUrl);
 
-            const int formWidth = 380;
+            const int formWidth = 330;
             const int sidePadding = 15;
-            const int labelX = 20;
-            const int inputX = 105;
+            const int labelX = 18;
+            const int inputX = 76;
             const int inputWidth = formWidth - inputX - sidePadding;
 
-            Form loginForm = new Form { Text = "Вход в систему", ClientSize = new Size(formWidth, 132), KeyPreview = true };
+            Form loginForm = new Form { Text = "Вход в систему", ClientSize = new Size(formWidth, 118), KeyPreview = true };
             ApplyDialogStyle(loginForm);
 
             Button dummyFocus = new Button { Location = new Point(-50, -50), Size = new Size(0, 0) };
 
-            Label lblLogin    = new Label { Text = "Логин:",  Location = new Point(labelX, 18), AutoSize = true };
-            TextBox txtLogin  = new TextBox { Location = new Point(inputX, 15), Width = inputWidth, Text = settings.LastLogin, Font = new Font("Segoe UI", 9) };
-            Label lblPassword = new Label { Text = "Пароль:", Location = new Point(labelX, 50), AutoSize = true };
-            TextBox txtPassword = new TextBox { Location = new Point(inputX, 47), Width = inputWidth, PasswordChar = '*', Font = new Font("Segoe UI", 9) };
-            Panel separator   = new Panel { Location = new Point(0, 83), Size = new Size(formWidth, 1), BackColor = Color.LightGray };
-            Button btnLogin   = new Button { Text = "Войти", Location = new Point(formWidth - sidePadding - 90, 94), Size = new Size(90, 28) };
+            Label lblLogin    = new Label { Text = "Логин:",  Location = new Point(labelX, 17), AutoSize = true };
+            TextBox txtLogin  = new TextBox { Location = new Point(inputX, 14), Width = inputWidth, Text = settings.LastLogin, Font = new Font("Segoe UI", 9) };
+            Label lblPassword = new Label { Text = "Пароль:", Location = new Point(labelX, 45), AutoSize = true };
+            TextBox txtPassword = new TextBox { Location = new Point(inputX, 42), Width = inputWidth, PasswordChar = '*', Font = new Font("Segoe UI", 9) };
+            Panel separator   = new Panel { Location = new Point(0, 73), Size = new Size(formWidth, 1), BackColor = Color.LightGray };
+            Button btnLogin   = new Button { Text = "Войти", Location = new Point(formWidth - sidePadding - 90, 82), Size = new Size(90, 28) };
             ApplyDialogButtonStyle(btnLogin);
 
             btnLogin.Click += async (s, e) =>
@@ -159,12 +159,6 @@ namespace Интерпретатор_машины_Тьюринга
                     settings.LastLogin = txtLogin.Text;
                     settings.Save();
                     await StartSessionHeartbeatAsync();
-                    MessageBox.Show(
-                        this,
-                        await SignalRClient.TestConnectionAsync(),
-                        "SignalR диагностика",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
                     loginForm.Close();
                 }
                 else
@@ -256,10 +250,11 @@ namespace Интерпретатор_машины_Тьюринга
             txtLogin.Enter += (s, e) => dummyFocus.Focus();
             grp.Controls.Add(txtLogin);
 
+            TextBox txtGroup = null;
             if (currentUserRole == UserRole.Student)
             {
                 grp.Controls.Add(new Label { Text = "Группа:", Location = new Point(15, 92), AutoSize = true });
-                TextBox txtGroup = new TextBox { Text = group, Location = new Point(75, 89), Width = 130, ReadOnly = true, BackColor = SystemColors.Control, Font = new Font("Segoe UI", 9) };
+                txtGroup = new TextBox { Text = group, Location = new Point(75, 89), Width = 130, ReadOnly = true, BackColor = SystemColors.Control, Font = new Font("Segoe UI", 9) };
                 txtGroup.Enter += (s, e) => dummyFocus.Focus();
                 grp.Controls.Add(txtGroup);
 
@@ -279,6 +274,24 @@ namespace Интерпретатор_машины_Тьюринга
             Button btnChangePwd = new Button { Text = "Сменить пароль", Location = new Point(15, 122), Size = new Size(360, 28), FlatStyle = FlatStyle.Standard, Font = new Font("Segoe UI", 9) };
             btnChangePwd.Click += (s, e) => ShowChangePasswordWindow(forceChange: false);
             grp.Controls.Add(btnChangePwd);
+
+            Action<string, string, string, string> onProfileChanged = null;
+            onProfileChanged = (newFullName, newLogin, newGroup, reason) =>
+            {
+                if (profileForm.IsDisposed) return;
+                if (profileForm.InvokeRequired)
+                {
+                    try { profileForm.BeginInvoke(new Action(() => onProfileChanged(newFullName, newLogin, newGroup, reason))); } catch { }
+                    return;
+                }
+
+                txtFullName.Text = newFullName ?? "";
+                txtLogin.Text = newLogin ?? "";
+                if (txtGroup != null)
+                    txtGroup.Text = string.IsNullOrEmpty(newGroup) ? "—" : newGroup;
+            };
+            _session.ProfileChanged += onProfileChanged;
+            profileForm.FormClosed += (s, e) => { _session.ProfileChanged -= onProfileChanged; };
 
             profileForm.Controls.Add(grp);
             profileForm.Load += (s, e) => profileForm.ActiveControl = dummyFocus;
@@ -687,11 +700,17 @@ namespace Интерпретатор_машины_Тьюринга
                 var res = await ApiClient.ResetUserPasswordAdminAsync(userId, txtNew.Text);
                 if (res.IsSuccess)
                 {
-                    ShowSuccessDialog($"Пароль успешно сброшен.\n\nНовый временный пароль: {txtNew.Text}\n\nСообщите его пользователю любым доступным каналом. При следующем входе он сменит пароль на постоянный.");
+                    ShowSuccessDialog($"Пароль успешно сброшен.\n\nНовый пароль: {txtNew.Text}\n\nСообщите его пользователю любым доступным каналом.");
                     resultOk = true; isDirty = false; forceClose = true;
                     pwdForm.DialogResult = DialogResult.OK; pwdForm.Close(); return;
                 }
                 if (res.IsConflict) { resultOk = true; isDirty = false; forceClose = true; ShowAdminStaleDataDialog(); pwdForm.DialogResult = DialogResult.OK; pwdForm.Close(); return; }
+                if (res.Status == ApiClient.AdminOpStatus.ValidationError)
+                {
+                    ShowWarningDialog(!string.IsNullOrEmpty(res.Message) ? res.Message : "Новый пароль должен отличаться от текущего пароля пользователя.");
+                    btnOk.Enabled = true; btnCancel.Enabled = true;
+                    return;
+                }
                 if (res.Status == ApiClient.AdminOpStatus.SessionEnded) { forceClose = true; pwdForm.DialogResult = DialogResult.Cancel; pwdForm.Close(); return; }
                 ShowErrorDialog(!string.IsNullOrEmpty(res.Message) ? res.Message : $"Не удалось сбросить пароль пользователя «{fullName}».");
                 btnOk.Enabled = true; btnCancel.Enabled = true;
@@ -753,9 +772,102 @@ namespace Интерпретатор_машины_Тьюринга
             HandleSessionEnded(new ApiClient.ApiError { Reason = reason, Message = message });
         }
 
-        private void OnSessionManagerProfileChanged(string fullName, string login, string group)
+        private string FormatStudentGroupForMessage(string group)
+            => string.IsNullOrWhiteSpace(group) ? "не назначена" : group;
+
+        private bool IsStudentGroupAccessChangeReason(string reason)
+            => reason == "StudentGroupChanged" || reason == "StudentGroupRemoved" || reason == "StudentGroupDeleted";
+
+        private string GetStudentGroupChangeTitle(string reason)
         {
-            if (this.InvokeRequired) { this.BeginInvoke(new Action(() => OnSessionManagerProfileChanged(fullName, login, group))); return; }
+            if (reason == "StudentGroupRemoved")
+                return "Администратор убрал вас из группы.";
+            if (reason == "StudentGroupDeleted")
+                return "Группа, в которой вы состояли, была удалена администратором.";
+            return "Администратор изменил вашу группу.";
+        }
+
+        private void RaiseStudentGroupRefresh()
+        {
+            int userId = ApiClient.CurrentUser?.Id ?? 0;
+            DataRefreshBus.Raise("Student", "Updated", userId);
+        }
+
+        private void DisableActiveAssignmentAfterGroupChange()
+        {
+            if (btnDraftTop != null) btnDraftTop.Enabled = false;
+            if (btnSubmitTop != null) btnSubmitTop.Enabled = false;
+            if (btnResetSolutionTop != null) btnResetSolutionTop.Enabled = false;
+            if (btnRevokeTop != null) btnRevokeTop.Enabled = false;
+
+            try { tapeControl.tapeRenderer.ValueChanged -= MarkTaskDirty; } catch { }
+            try { stateTable.CellValueChanged -= MarkTaskDirty; } catch { }
+            try { if (commentTextBox != null) commentTextBox.TextChanged -= MarkTaskDirty; } catch { }
+            try { LockInterpreterForChecking(); } catch { }
+        }
+
+        private async void HandleStudentGroupChanged(string fullName, string group, bool nameChanged, string reason)
+        {
+            RaiseStudentGroupRefresh();
+
+            if (!activeAssignmentId.HasValue)
+                return;
+
+            int assignmentId = activeAssignmentId.Value;
+            bool wasReadOnly = isTaskReadOnlyMode;
+
+            string groupText = FormatStudentGroupForMessage(group);
+            string windowName = wasReadOnly ? "просмотра решения" : "выполнения задания";
+            string title = GetStudentGroupChangeTitle(reason);
+            string msg =
+                $"{title}\n\n" +
+                $"Текущая группа: {groupText}.\n" +
+                "Список доступных курсов и заданий уже обновлён.";
+            if (nameChanged)
+                msg += $"\nТекущее ФИО: {fullName}";
+
+            bool assignmentStillAvailable = false;
+            try
+            {
+                var assignments = await ApiClient.GetAssignmentsAsync();
+                assignmentStillAvailable = assignments != null && assignments.Any(a => a != null && a.Id == assignmentId);
+            }
+            catch { }
+
+            if (!activeAssignmentId.HasValue || activeAssignmentId.Value != assignmentId)
+                return;
+
+            if (assignmentStillAvailable)
+            {
+                msg +=
+                    $"\n\nОкно {windowName} остаётся доступным для вашей новой группы. " +
+                    "При следующем сохранении данные будут проверены по актуальному доступу.";
+                ShowWarningDialog(msg);
+                return;
+            }
+
+            DisableActiveAssignmentAfterGroupChange();
+
+            if (wasReadOnly)
+            {
+                msg +=
+                    $"\n\nОкно {windowName} открыто по данным прежней группы. " +
+                    "Откройте нужное задание заново из окна «Мои курсы», чтобы работать с актуальным доступом.";
+            }
+            else
+            {
+                msg +=
+                    $"\n\nОкно {windowName} открыто по данным прежней группы. " +
+                    "Сохранение, отправка и сброс решения отключены, потому что доступ к курсам и заданиям мог измениться.\n\n" +
+                    "При необходимости экспортируйте МТ через «Файл → Экспорт программы» и вернитесь в окно «Мои курсы».";
+            }
+
+            ShowWarningDialog(msg);
+        }
+
+        private void OnSessionManagerProfileChanged(string fullName, string login, string group, string reason)
+        {
+            if (this.InvokeRequired) { this.BeginInvoke(new Action(() => OnSessionManagerProfileChanged(fullName, login, group, reason))); return; }
 
             bool loginChanged = !string.Equals(_session.LastKnownLogin, login, StringComparison.Ordinal);
             bool nameChanged  = !string.Equals(_session.LastKnownFullName, fullName, StringComparison.Ordinal);
@@ -770,6 +882,18 @@ namespace Интерпретатор_машины_Тьюринга
                 string roleSuffix = currentUserRole switch { UserRole.Admin => " (Admin)", UserRole.Teacher => " (Преп.)", _ => "" };
                 btnUserMenu.Text = $"👤 {fullName}{roleSuffix} ▼";
             }
+
+            if (nameChanged && !loginChanged && !groupChanged)
+                return;
+
+            if (groupChanged && !loginChanged && IsStudentGroupAccessChangeReason(reason))
+            {
+                HandleStudentGroupChanged(fullName, group, nameChanged, reason);
+                return;
+            }
+
+            if (groupChanged && !loginChanged && reason == "GroupRenamed")
+                return;
 
             CloseAllChildForms();
             var changes = new List<string>();
@@ -869,11 +993,13 @@ namespace Интерпретатор_машины_Тьюринга
                 "UserDeleted"          => "Пользователь удалён",
                 "SubmissionDeleted"    => "Работа недоступна",
                 "VersionConflict"      => "Изменения другого пользователя",
+                "GradingPolicyVersionConflict" => "Формула оценки изменена",
                 "AssignmentClosed"     => "Задание закрыто",
                 "DeadlineExpired"      => "Срок сдачи истёк",
                 "DeadlineNotPassed"    => "Срок ещё не истёк",
                 "DeadlineChanged"      => "Срок сдачи изменён",
                 "CourseArchived"       => "Курс в архиве",
+                "StudentGroupChanged"  => "Группа изменена",
                 "SubmissionLocked"     => "Работа заблокирована",
                 "SubmissionStateChanged" => "Состояние работы изменилось",
                 "AlreadyChecked"       => "Работа уже проверена",

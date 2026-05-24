@@ -104,6 +104,10 @@ public static class AdminEndpoints
                 return Common.ApiResults.Conflict("DuplicateName",
                     $"Группа с названием «{normalized}» уже существует. Выберите другое название.");
 
+            var affectedStudents = (await db.QueryAsync<User>(
+                "SELECT Id, Login, FullName FROM Users WHERE Role = 'Student' AND GroupId = @GroupId",
+                new { GroupId = id })).ToList();
+
             int affected;
             try
             {
@@ -126,6 +130,9 @@ public static class AdminEndpoints
                     $"Группа «{fresh.Name}» была изменена другим администратором в момент сохранения. Окно будет закрыто, откройте его заново для актуальных данных.", fresh);
             }
 
+            foreach (var student in affectedStudents)
+                await notify.NotifyProfileChangedAsync(student.Id, student.FullName, student.Login, normalized, "GroupRenamed");
+
             // Push-обновление: переименование группы должно отразиться во всех окнах
             // (вкладка "Группы", столбец "Группа" на вкладке "Студенты" и т.п.).
             await notify.BroadcastDataChangedAsync("Group", "Updated", id);
@@ -136,14 +143,22 @@ public static class AdminEndpoints
         {
             if (!IsTeacherOrAdmin(ctx)) return Results.Forbid();
             using var db = dbFactory.Create();
+            var affectedStudents = (await db.QueryAsync<User>(
+                "SELECT Id, Login, FullName FROM Users WHERE Role = 'Student' AND GroupId = @Id",
+                new { Id = id })).ToList();
+
             var rows = await db.ExecuteAsync("DELETE FROM Groups WHERE Id = @Id", new { Id = id });
             if (rows == 0)
                 return Common.ApiResults.Gone("GroupDeleted",
                     "Эта группа уже была удалена другим администратором.");
 
+            foreach (var student in affectedStudents)
+                await notify.NotifyProfileChangedAsync(student.Id, student.FullName, student.Login, "", "StudentGroupDeleted");
+
             // Push-обновление: каскадно меняется состав студентов (GroupId → NULL),
             // привязки CourseGroups и т.п. — на клиентах нужно обновить таблицы групп,
             // студентов и фильтры.
+            await notify.BroadcastDataChangedAsync("Student", "Updated", 0);
             await notify.BroadcastDataChangedAsync("Group", "Deleted", id);
             return Results.Ok();
         });
@@ -350,11 +365,20 @@ public static class AdminEndpoints
             if (!IsTeacherOrAdmin(ctx)) return Results.Forbid();
             using var db = dbFactory.Create();
             var rows = await db.ExecuteAsync(
-                "UPDATE Courses SET GradingPolicy = @Policy, Version = Version + 1 WHERE Id = @Id",
-                new { dto.Policy, Id = id });
+                "UPDATE Courses SET GradingPolicy = @Policy, Version = Version + 1 WHERE Id = @Id AND Version = @Version",
+                new { dto.Policy, Id = id, dto.Version });
             if (rows == 0)
+            {
+                var fresh = await db.QueryFirstOrDefaultAsync<Course>(
+                    "SELECT Id, Name, TeacherId, GradingPolicy, Archived, Version FROM Courses WHERE Id = @Id",
+                    new { Id = id });
+                if (fresh != null)
+                    return Common.ApiResults.Conflict("GradingPolicyVersionConflict",
+                        $"Формула оценки курса «{fresh.Name}» уже была изменена другим пользователем или курс был обновлён, пока это окно было открыто. Ваши изменения не сохранены. Закройте окно «Формула оценки» и откройте его заново, чтобы работать с актуальной версией.",
+                        fresh);
                 return Common.ApiResults.Gone("CourseDeleted",
                     "Курс был удалён другим пользователем — формула оценки не сохранена. Список курсов будет обновлён.");
+            }
 
             // Push-обновление: формула оценки изменилась — окна "Мои курсы" преподавателя/студента,
             // "Детализация оценок", "Формула оценки" должны пересчитать итоговые баллы автоматически.
@@ -522,14 +546,33 @@ public static class AdminEndpoints
                     $"Данные студента «{fresh.FullName}» были изменены другим администратором в момент сохранения. Окно будет закрыто, откройте его заново для актуальных данных.", fresh);
             }
 
-            if (loginChanged || passwordChanged || nameChanged || groupChanged)
+            if (loginChanged || passwordChanged)
             {
-                await notify.EndAllSessionsForUserAsync(id, "ProfileDataChanged",
-                    "Данные вашего профиля были изменены. Сессия принудительно завершена.");
+                var reason = loginChanged && passwordChanged
+                    ? "LoginAndPasswordChanged"
+                    : loginChanged ? "LoginChanged"
+                    : "PasswordReset";
+                var message = loginChanged && passwordChanged
+                    ? "Администратор изменил ваш логин и пароль. Текущая сессия завершена. Войдите заново с новыми учётными данными."
+                    : loginChanged
+                        ? "Администратор изменил ваш логин. Текущая сессия завершена. Войдите в систему, используя новый логин."
+                        : "Администратор изменил пароль для вашей учётной записи. Текущая сессия завершена. Войдите заново с новым паролем.";
+                await notify.EndAllSessionsForUserAsync(id, reason, message);
             }
 
             // Push-обновление: данные пользователя поменялись — таблицы "Студенты"/"Преподаватели"
             // у всех админов и колонки с ФИО на других вкладках должны обновиться.
+            else if (nameChanged || groupChanged)
+            {
+                var groupName = await db.ExecuteScalarAsync<string>(
+                    "SELECT Name FROM Groups WHERE Id = @GroupId",
+                    new { dto.GroupId });
+                string reason = groupChanged
+                    ? (dto.GroupId.HasValue ? "StudentGroupChanged" : "StudentGroupRemoved")
+                    : "NameChanged";
+                await notify.NotifyProfileChangedAsync(id, normalizedName, trimmedLogin, groupName, reason);
+            }
+
             string entity = existingUser.Role == "Teacher" ? "Teacher" : "Student";
             await notify.BroadcastDataChangedAsync(entity, "Updated", id);
             return Results.Ok();

@@ -593,13 +593,29 @@ namespace Интерпретатор_машины_Тьюринга
         public static async Task<bool> UpdateGradingPolicyAsync(int courseId, string policyJson)
         {
             EnsureBaseUrl();
-            var payload = new { Policy = policyJson };
+            int version = 0;
+            try
+            {
+                var courses = await GetMyCoursesAsync();
+                version = courses?.Find(c => c != null && c.Id == courseId)?.Version ?? 0;
+            }
+            catch { }
+            var payload = new { Policy = policyJson, Version = version };
             var content = new StringContent(JsonConvert.SerializeObject(payload), Encoding.UTF8, "application/json");
             var request = new HttpRequestMessage(HttpMethod.Put, BaseUrl + $"courses/{courseId}/grading") { Content = content };
             var response = await SendWithSessionAsync(request);
             if (response.IsSuccessStatusCode) return true;
             await HandleErrorAsync(response);
             return false;
+        }
+
+        public static async Task<AdminOpResult> UpdateGradingPolicyAdminAsync(int courseId, string policyJson, int version)
+        {
+            EnsureBaseUrl();
+            var payload = new { Policy = policyJson, Version = version };
+            var content = new StringContent(JsonConvert.SerializeObject(payload), Encoding.UTF8, "application/json");
+            var request = new HttpRequestMessage(HttpMethod.Put, BaseUrl + $"courses/{courseId}/grading") { Content = content };
+            return await ExecuteAdminRequestAsync(request);
         }
 
         public static async Task<bool> DeleteStudentAsync(int id)

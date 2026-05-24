@@ -12,6 +12,7 @@ namespace Интерпретатор_машины_Тьюринга
         public string Status { get; set; }
         public string StudentName { get; set; }
         public string GroupName { get; set; }
+        public int GroupId { get; set; }
         public int Version { get; set; }
         public int IsBeingChecked { get; set; }
         public DateTime? CheckStartedAt { get; set; }

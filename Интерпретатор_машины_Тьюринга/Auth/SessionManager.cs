@@ -42,7 +42,7 @@ namespace Интерпретатор_машины_Тьюринга.Auth
         // меню/закрывает дочерние окна. Здесь же ни одного UI-вызова нет.
         // ──────────────────────────────────────────────────────────
         public event Action<string, string> SessionEnded;                  // (reason, message)
-        public event Action<string, string, string> ProfileChanged;        // (fullName, login, group)
+        public event Action<string, string, string, string> ProfileChanged; // (fullName, login, group, reason)
         public event Action<int, string, string> AssignmentChanged;        // (assignmentId, reason, message)
         public event Action<int, string, string> SubmissionChanged;        // (submissionId, reason, message)
         public event Action<string, string, int> DataChanged;              // (entity, action, id)
@@ -75,13 +75,8 @@ namespace Интерпретатор_машины_Тьюринга.Auth
             {
                 await SignalRClient.StartAsync();
             }
-            catch (Exception ex)
+            catch
             {
-                System.Windows.Forms.MessageBox.Show(
-                    "SignalR не смог даже запустить StartAsync из SessionManager.\n\n" + ex,
-                    "SignalR диагностика",
-                    System.Windows.Forms.MessageBoxButtons.OK,
-                    System.Windows.Forms.MessageBoxIcon.Error);
             }
         }
 
@@ -121,17 +116,26 @@ namespace Интерпретатор_машины_Тьюринга.Auth
             string token = _api.SessionId;
             if (string.IsNullOrEmpty(token)) return;
 
-            try { _api.ClearSessionLocally(); } catch { }
-            try { Stop(); } catch { }
-
             using (var cts = new System.Threading.CancellationTokenSource(budget))
             {
-                Task logoutTask = SignalRClient.IsConnected
-                    ? SignalRClient.SendLogoutAsync(cts.Token)
-                    : SendRestLogoutAsync(token, cts.Token);
-                try { logoutTask.Wait(budget); } catch { }
+                try
+                {
+                    SendRestLogoutAsync(token, cts.Token).Wait(budget);
+                }
+                catch { }
+
+                if (SignalRClient.IsConnected && !cts.IsCancellationRequested)
+                {
+                    try
+                    {
+                        SignalRClient.SendLogoutAsync(cts.Token).Wait(TimeSpan.FromMilliseconds(150));
+                    }
+                    catch { }
+                }
             }
 
+            try { _api.ClearSessionLocally(); } catch { }
+            try { Stop(); } catch { }
             try { SignalRClient.AbandonConnection(); } catch { }
             try { ApiClient.CurrentUser = null; } catch { }
         }
@@ -164,8 +168,8 @@ namespace Интерпретатор_машины_Тьюринга.Auth
         private void OnSignalRSessionEnded(string reason, string message)
             => SessionEnded?.Invoke(reason, message);
 
-        private void OnSignalRProfileChanged(string fullName, string login, string group)
-            => ProfileChanged?.Invoke(fullName, login, group);
+        private void OnSignalRProfileChanged(string fullName, string login, string group, string reason)
+            => ProfileChanged?.Invoke(fullName, login, group, reason);
 
         private void OnSignalRAssignmentChanged(int assignmentId, string reason, string message)
             => AssignmentChanged?.Invoke(assignmentId, reason, message);

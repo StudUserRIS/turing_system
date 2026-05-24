@@ -10,6 +10,17 @@ namespace Интерпретатор_машины_Тьюринга
 {
     public partial class Form1
     {
+        private sealed class NoFocusButton : Button
+        {
+            public NoFocusButton()
+            {
+                SetStyle(ControlStyles.Selectable, false);
+                TabStop = false;
+            }
+
+            protected override bool ShowFocusCues => false;
+        }
+
         // ──────────────────────────────────────────────────────────
         // Поля UI
         // ──────────────────────────────────────────────────────────
@@ -373,7 +384,7 @@ namespace Интерпретатор_машины_Тьюринга
             this.Controls.Add(btnSpeed);
             this.Controls.Add(btnFile);
 
-            btnUserMenu = new Button { Text = "👤 Войти ▼", Width = 160, Height = 25, Top = 0, Left = ClientSize.Width - 160, Anchor = AnchorStyles.Top | AnchorStyles.Right, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) };
+            btnUserMenu = new NoFocusButton { Text = "👤 Войти ▼", Width = 160, Height = 25, Top = 0, Left = ClientSize.Width - 160, Anchor = AnchorStyles.Top | AnchorStyles.Right, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 10, 0) };
             ApplyTextButtonStyle(btnUserMenu);
             this.Controls.Add(btnUserMenu);
 

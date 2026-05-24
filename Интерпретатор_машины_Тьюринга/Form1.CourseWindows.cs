@@ -90,7 +90,7 @@ namespace Интерпретатор_машины_Тьюринга
 
             return finalScore;
         }
-        private void ShowGradingPolicyWindow(int courseId, string courseName, string currentPolicy)
+        private void ShowGradingPolicyWindow(int courseId, string courseName, string currentPolicy, int currentVersion)
         {
             bool isDirty = false;
             bool isSaved = false;
@@ -99,8 +99,8 @@ namespace Интерпретатор_машины_Тьюринга
 
             Form gradingForm = new Form
             {
-                Text = "Формула оценки(редактирование): " + courseName,
-                ClientSize = new Size(560, 400),
+                Text = "Формула оценки (редактирование): " + courseName,
+                ClientSize = new Size(560, 240),
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MaximizeBox = false,
@@ -111,7 +111,7 @@ namespace Интерпретатор_машины_Тьюринга
             DataGridView grid = new DataGridView
             {
                 Location = new Point(15, 15),
-                Size = new Size(530, 280),
+                Size = new Size(530, 170),
                 AllowUserToAddRows = false,
                 AllowUserToDeleteRows = false,
                 RowHeadersVisible = false,
@@ -140,7 +140,39 @@ namespace Интерпретатор_машины_Тьюринга
 
             LoadFromPolicy(currentPolicy);
 
-            Button btnSave = new Button { Text = "Сохранить", Location = new Point(435, 355), Size = new Size(110, 30), Font = new Font("Segoe UI", 9), FlatStyle = FlatStyle.Standard };
+            Font dialogButtonFont = new Font("Segoe UI", 9);
+            const int dialogButtonHeight = 30;
+            const int dialogButtonGap = 10;
+            const int dialogButtonRightMargin = 15;
+            int dialogButtonTop = gradingForm.ClientSize.Height - dialogButtonHeight - 10;
+            int dialogButtonWidth = Math.Max(90, new[] { "Сохранить", "Сохранение...", "Закрыть" }
+                .Max(text => TextRenderer.MeasureText(text, dialogButtonFont).Width) + 24);
+            int btnCloseLeft = gradingForm.ClientSize.Width - dialogButtonRightMargin - dialogButtonWidth;
+            int btnSaveLeft = btnCloseLeft - dialogButtonGap - dialogButtonWidth;
+
+            Button btnSave = new Button
+            {
+                Text = "Сохранить",
+                Location = new Point(btnSaveLeft, dialogButtonTop),
+                Size = new Size(dialogButtonWidth, dialogButtonHeight),
+                Font = dialogButtonFont,
+                FlatStyle = FlatStyle.Standard,
+                Enabled = false
+            };
+            Button btnClose = new Button
+            {
+                Text = "Закрыть",
+                Location = new Point(btnCloseLeft, dialogButtonTop),
+                Size = new Size(dialogButtonWidth, dialogButtonHeight),
+                Font = dialogButtonFont,
+                FlatStyle = FlatStyle.Standard
+            };
+
+            void UpdateSaveButtonState(bool isSaving = false)
+            {
+                btnSave.Text = isSaving ? "Сохранение..." : "Сохранить";
+                btnSave.Enabled = !isSaving && isDirty;
+            }
 
             void RecalculatePercentages()
             {
@@ -172,7 +204,16 @@ namespace Интерпретатор_машины_Тьюринга
             }
             RecalculatePercentages();
 
-            grid.CellValueChanged += (s, e) => { if (e.ColumnIndex == 1) { isDirty = true; RecalculatePercentages(); } };
+            grid.CellValueChanged += (s, e) =>
+            {
+                if (e.ColumnIndex == 1)
+                {
+                    isDirty = true;
+                    isSaved = false;
+                    RecalculatePercentages();
+                    UpdateSaveButtonState();
+                }
+            };
             grid.CurrentCellDirtyStateChanged += (s, e) => { if (grid.IsCurrentCellDirty && grid.CurrentCell.ColumnIndex == 1) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
 
             // Перезагрузка актуальных данных из БД используется при автоматическом
@@ -199,9 +240,12 @@ namespace Интерпретатор_машины_Тьюринга
                     // не перетираем поле, чтобы не потерять работу пользователя.
                     if (fromAutoBus && isDirty) return;
 
+                    currentVersion = fresh.Version;
                     LoadFromPolicy(fresh.GradingPolicy);
                     isDirty = false;
+                    isSaved = false;
                     RecalculatePercentages();
+                    UpdateSaveButtonState();
                 }
                 catch { }
             }
@@ -219,23 +263,44 @@ namespace Интерпретатор_машины_Тьюринга
                     if (double.TryParse(wStr, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double w))
                         newWeights[type] = w;
                 }
-                btnSave.Text = "Сохранение..."; btnSave.Enabled = false;
-                if (await ApiClient.UpdateGradingPolicyAsync(courseId, JsonConvert.SerializeObject(newWeights)))
+                UpdateSaveButtonState(true);
+                var result = await ApiClient.UpdateGradingPolicyAdminAsync(courseId, JsonConvert.SerializeObject(newWeights), currentVersion);
+                if (result.IsSuccess)
                 {
                     isSaved = true; isDirty = false;
+                    currentVersion++;
                     ShowSuccessDialog("Формула оценки успешно сохранена!");
                     // Локально триггерим шину: окна "Мои курсы" и "Детализация оценок"
                     // сразу пересчитают итоговую оценку, не дожидаясь SignalR-эха.
                     DataRefreshBus.Raise("GradingPolicy", "Updated", courseId);
-                    btnSave.Text = "Сохранить"; btnSave.Enabled = true;
+                    UpdateSaveButtonState();
                     return true;
                 }
-                ShowErrorDialog("Ошибка сохранения в базу данных.");
-                btnSave.Enabled = true; btnSave.Text = "Сохранить";
+
+                if (result.IsConflict || result.Status == ApiClient.AdminOpStatus.ValidationError)
+                {
+                    ShowWarningDialog(string.IsNullOrWhiteSpace(result.Message)
+                        ? "Формула оценки не сохранена, потому что данные курса изменились другим пользователем. Закройте окно и откройте формулу заново для актуальной версии."
+                        : result.Message);
+                    if (result.Reason == "CourseDeleted")
+                    {
+                        isClosing = true;
+                        isDirty = false;
+                        gradingForm.Close();
+                    }
+                }
+                else
+                {
+                    ShowErrorDialog(string.IsNullOrWhiteSpace(result.Message)
+                        ? "Ошибка сохранения формулы оценки в базу данных."
+                        : result.Message);
+                }
+                UpdateSaveButtonState();
                 return false;
             }
 
-            btnSave.Click += async (s, e) => { if (await PerformSave()) { isClosing = true; gradingForm.Close(); } };
+            btnSave.Click += async (s, e) => { await PerformSave(); };
+            btnClose.Click += (s, e) => gradingForm.Close();
 
             gradingForm.FormClosing += async (s, e) =>
             {
@@ -270,7 +335,7 @@ namespace Интерпретатор_машины_Тьюринга
             DataRefreshBus.Changed += onBusChanged;
             gradingForm.FormClosed += (s, e) => { DataRefreshBus.Changed -= onBusChanged; };
 
-            gradingForm.Controls.AddRange(new Control[] { grid, btnSave });
+            gradingForm.Controls.AddRange(new Control[] { grid, btnSave, btnClose });
             gradingForm.ShowDialog(this);
         }
 
@@ -282,7 +347,7 @@ namespace Интерпретатор_машины_Тьюринга
             Form viewer = new Form
             {
                 Text = "Формула оценки (просмотр): " + courseName,
-                ClientSize = new Size(560, 400),
+                ClientSize = new Size(560, 240),
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MaximizeBox = false,
@@ -290,18 +355,10 @@ namespace Интерпретатор_машины_Тьюринга
                 BackColor = Color.WhiteSmoke
             };
 
-            Label lblInfo = new Label
-            {
-                Text = "Веса типов заданий, заданные преподавателем.\nИтоговая оценка курса формируется по этой формуле.",
-                Location = new Point(15, 15),
-                AutoSize = true,
-                ForeColor = Color.DimGray
-            };
-
             DataGridView grid = new DataGridView
             {
-                Location = new Point(15, 60),
-                Size = new Size(530, 235),
+                Location = new Point(15, 15),
+                Size = new Size(530, 170),
                 AllowUserToAddRows = false,
                 ReadOnly = true,
                 RowHeadersVisible = false,
@@ -330,8 +387,7 @@ namespace Интерпретатор_машины_Тьюринга
             }
             LoadPolicy(currentPolicy);
 
-            Button btnRefresh = new Button { Text = "🔄 Обновить", Location = new Point(15, 355), Size = new Size(110, 30), FlatStyle = FlatStyle.Standard };
-            Button btnClose = new Button { Text = "Закрыть", Location = new Point(460, 355), Size = new Size(85, 30), FlatStyle = FlatStyle.Standard };
+            Button btnClose = new Button { Text = "Закрыть", Location = new Point(460, 200), Size = new Size(85, 30), FlatStyle = FlatStyle.Standard };
 
             // Подтягиваем актуальную формулу с сервера. Используется как для ручного,
             // так и для автоматического (через шину DataRefreshBus) обновления.
@@ -355,7 +411,6 @@ namespace Интерпретатор_машины_Тьюринга
                 catch { }
             }
 
-            btnRefresh.Click += async (s, e) => await ReloadFromServer();
             btnClose.Click += (s, e) => viewer.Close();
 
             // Автоматическое обновление окна «Формула оценки (просмотр)» при изменении
@@ -374,9 +429,54 @@ namespace Интерпретатор_машины_Тьюринга
                 catch { }
             };
             DataRefreshBus.Changed += onBusChanged;
-            viewer.FormClosed += (s, e) => { DataRefreshBus.Changed -= onBusChanged; };
 
-            viewer.Controls.AddRange(new Control[] { lblInfo, grid, btnRefresh, btnClose });
+            string groupAtOpen = _session?.LastKnownGroup ?? "";
+            Action<string, string, string, string> onProfileChanged = null;
+            onProfileChanged = (newFullName, newLogin, newGroup, reason) =>
+            {
+                if (viewer.IsDisposed || !viewer.IsHandleCreated) return;
+                if (!IsStudentGroupAccessChangeReason(reason)) return;
+                if (string.Equals(groupAtOpen, newGroup ?? "", StringComparison.Ordinal)) return;
+                try
+                {
+                    viewer.BeginInvoke(new Action(async () =>
+                    {
+                        try
+                        {
+                            if (viewer.IsDisposed) return;
+                            var courses = await ApiClient.GetMyCoursesAsync();
+                            var fresh = courses?.FirstOrDefault(c => c.Id == courseId);
+                            if (fresh == null)
+                            {
+                                ShowWarningDialog(
+                                    $"{GetStudentGroupChangeTitle(reason)}\n\n" +
+                                    $"Текущая группа: {FormatStudentGroupForMessage(newGroup)}.\n" +
+                                    "Этот курс больше недоступен для вашей текущей группы. Окно формулы оценки будет закрыто.");
+                                viewer.Close();
+                                return;
+                            }
+
+                            LoadPolicy(fresh.GradingPolicy);
+                            groupAtOpen = newGroup ?? "";
+                            ShowWarningDialog(
+                                $"{GetStudentGroupChangeTitle(reason)}\n\n" +
+                                $"Текущая группа: {FormatStudentGroupForMessage(newGroup)}.\n" +
+                                "Формула оценки обновлена по актуальным данным.");
+                        }
+                        catch { }
+                    }));
+                }
+                catch { }
+            };
+            _session.ProfileChanged += onProfileChanged;
+
+            viewer.FormClosed += (s, e) =>
+            {
+                DataRefreshBus.Changed -= onBusChanged;
+                _session.ProfileChanged -= onProfileChanged;
+            };
+
+            viewer.Controls.AddRange(new Control[] { grid, btnClose });
             viewer.ShowDialog(this);
         }
 
@@ -459,7 +559,7 @@ namespace Интерпретатор_машины_Тьюринга
             string displayStatus;
             if (string.IsNullOrEmpty(submissionStatus) || submissionStatus == "Не сдано")
             {
-                displayStatus = isDeadlinePassed ? "Срок вышел (Не сдано)" : "Не сдано";
+                displayStatus = "Не сдано";
             }
             else if (submissionStatus == "Не оценено")
             {
@@ -734,7 +834,51 @@ namespace Интерпретатор_машины_Тьюринга
                 catch { autoRefreshing = false; }
             };
             DataRefreshBus.Changed += onBusChanged;
-            taskDetailForm.FormClosed += (s, e) => { DataRefreshBus.Changed -= onBusChanged; };
+
+            string groupAtOpen = _session?.LastKnownGroup ?? "";
+            Action<string, string, string, string> onProfileChanged = null;
+            onProfileChanged = (newFullName, newLogin, newGroup, reason) =>
+            {
+                if (taskDetailForm.IsDisposed || !taskDetailForm.IsHandleCreated) return;
+                if (!IsStudentGroupAccessChangeReason(reason)) return;
+                if (string.Equals(groupAtOpen, newGroup ?? "", StringComparison.Ordinal)) return;
+                try
+                {
+                    taskDetailForm.BeginInvoke(new Action(async () =>
+                    {
+                        try
+                        {
+                            if (taskDetailForm.IsDisposed) return;
+                            var assignments = await ApiClient.GetAssignmentsAsync();
+                            bool assignmentStillAvailable = assignments != null && assignments.Any(a => a != null && a.Id == assignmentId);
+                            if (!assignmentStillAvailable)
+                            {
+                                ShowWarningDialog(
+                                    $"{GetStudentGroupChangeTitle(reason)}\n\n" +
+                                    $"Текущая группа: {FormatStudentGroupForMessage(newGroup)}.\n" +
+                                    "Это задание больше недоступно для вашей текущей группы. Окно информации о задании будет закрыто.");
+                                taskDetailForm.Close();
+                                return;
+                            }
+
+                            groupAtOpen = newGroup ?? "";
+                            ShowWarningDialog(
+                                $"{GetStudentGroupChangeTitle(reason)}\n\n" +
+                                $"Текущая группа: {FormatStudentGroupForMessage(newGroup)}.\n" +
+                                "Задание осталось доступным для вашей текущей группы. Список «Мои курсы» обновлён.");
+                        }
+                        catch { }
+                    }));
+                }
+                catch { }
+            };
+            _session.ProfileChanged += onProfileChanged;
+
+            taskDetailForm.FormClosed += (s, e) =>
+            {
+                DataRefreshBus.Changed -= onBusChanged;
+                _session.ProfileChanged -= onProfileChanged;
+            };
 
             taskDetailForm.ShowDialog(parentForm ?? this);
         }
@@ -959,11 +1103,17 @@ namespace Интерпретатор_машины_Тьюринга
                 BackColor = Color.LightGray
             };
 
+            const int bottomButtonGap = 12;
+            int bottomButtonWidth = Math.Max(145, TextRenderer.MeasureText(
+                isEdit ? "Сохранить изменения" : "Создать задание",
+                mainFont).Width + 34);
+            int bottomButtonsLeft = (taskForm.ClientSize.Width - bottomButtonWidth * 2 - bottomButtonGap) / 2;
+
             Button btnSave = new Button
             {
                 Text = isEdit ? "Сохранить изменения" : "Создать задание",
-                Location = new Point(195, btnSaveTop),
-                Size = new Size(215, 28),
+                Location = new Point(bottomButtonsLeft + bottomButtonWidth + bottomButtonGap, btnSaveTop),
+                Size = new Size(bottomButtonWidth, 28),
                 Font = new Font("Segoe UI", 9)
             };
             ApplyDialogButtonStyle(btnSave);
@@ -971,8 +1121,8 @@ namespace Интерпретатор_машины_Тьюринга
             Button btnCancelForm = new Button
             {
                 Text = "Отмена",
-                Location = new Point(100, btnSaveTop),
-                Size = new Size(85, 28),
+                Location = new Point(bottomButtonsLeft, btnSaveTop),
+                Size = new Size(bottomButtonWidth, 28),
                 Font = new Font("Segoe UI", 9)
             };
             ApplyDialogButtonStyle(btnCancelForm);
@@ -1200,6 +1350,20 @@ namespace Интерпретатор_машины_Тьюринга
             }
             DateTime assignmentDeadline = assignmentState.Deadline;
             bool deadlinePassed = DateTime.Now >= assignmentDeadline;
+            int courseId = assignmentState.CourseId;
+            string courseName = assignmentState.CourseName ?? "";
+            bool checkWindowClosingByExternalChange = false;
+
+            if (assignmentState.CourseArchived == 1)
+            {
+                ShowWarningDialog($"Курс «{courseName}» находится в архиве. Проверка работ по заданиям архивного курса недоступна.");
+                return DialogResult.Cancel;
+            }
+            if (assignmentState.Status != "Опубликовано")
+            {
+                ShowWarningDialog($"Задание «{assignmentState.Title}» находится в архиве. Проверка работ по этому заданию недоступна.");
+                return DialogResult.Cancel;
+            }
 
             Form checkForm = new Form
             {
@@ -1372,6 +1536,95 @@ namespace Интерпретатор_машины_Тьюринга
             };
             ApplyDialogButtonStyle(btnClose);
 
+            async Task<bool> EnsureCheckWindowStillActual(string entity, string action, bool showUpdateMessage)
+            {
+                if (entity == "Course" && action == "Deleted")
+                {
+                    ShowWarningDialog($"Курс «{courseName}» был удалён. Проверка работ по заданиям этого курса больше недоступна. Окно «Проверка работ» будет закрыто.");
+                    checkWindowClosingByExternalChange = true;
+                    checkForm.DialogResult = DialogResult.Cancel;
+                    checkForm.Close();
+                    return false;
+                }
+
+                AssignmentState freshState = null;
+                try { freshState = await ApiClient.GetAssignmentStateAsync(assignmentId); } catch { }
+
+                if (freshState == null || freshState.IsDeleted)
+                {
+                    ShowWarningDialog("Задание, по которому открыта проверка работ, было удалено. Окно «Проверка работ» будет закрыто.");
+                    checkWindowClosingByExternalChange = true;
+                    checkForm.DialogResult = DialogResult.Cancel;
+                    checkForm.Close();
+                    return false;
+                }
+
+                courseId = freshState.CourseId;
+                courseName = freshState.CourseName ?? courseName;
+                assignmentDeadline = freshState.Deadline;
+                deadlinePassed = DateTime.Now >= assignmentDeadline;
+                btnCheck.Text = deadlinePassed ? "Проверить" : "Просмотреть";
+
+                if (freshState.Status != "Опубликовано")
+                {
+                    ShowWarningDialog($"Задание «{freshState.Title}» было переведено в архив. Проверка работ по этому заданию недоступна. Окно «Проверка работ» будет закрыто.");
+                    checkWindowClosingByExternalChange = true;
+                    checkForm.DialogResult = DialogResult.Cancel;
+                    checkForm.Close();
+                    return false;
+                }
+
+                if (freshState.CourseArchived == 1)
+                {
+                    ShowWarningDialog($"Курс «{courseName}» был переведён в архив. Проверка работ по заданиям архивного курса недоступна. Окно «Проверка работ» будет закрыто.");
+                    checkWindowClosingByExternalChange = true;
+                    checkForm.DialogResult = DialogResult.Cancel;
+                    checkForm.Close();
+                    return false;
+                }
+
+                if (currentUserRole == UserRole.Teacher)
+                {
+                    List<Course> courses = null;
+                    try { courses = await ApiClient.GetMyCoursesAsync(); } catch { }
+                    if (courses == null || !courses.Any(c => c != null && c.Id == courseId))
+                    {
+                        ShowWarningDialog($"Вы больше не назначены преподавателем курса «{courseName}». Проверка работ по этому курсу недоступна. Окно «Проверка работ» будет закрыто.");
+                        checkWindowClosingByExternalChange = true;
+                        checkForm.DialogResult = DialogResult.Cancel;
+                        checkForm.Close();
+                        return false;
+                    }
+                }
+
+                if (entity == "CourseGroups")
+                {
+                    List<int> groupIds = null;
+                    try { groupIds = await ApiClient.GetCourseGroupsAsync(courseId); } catch { }
+                    if (groupIds == null || groupIds.Count == 0)
+                    {
+                        ShowWarningDialog($"Курс «{courseName}» больше не привязан ни к одной группе. Проверка работ по этому курсу недоступна. Окно «Проверка работ» будет закрыто.");
+                        checkWindowClosingByExternalChange = true;
+                        checkForm.DialogResult = DialogResult.Cancel;
+                        checkForm.Close();
+                        return false;
+                    }
+                }
+
+                await LoadData();
+
+                if (showUpdateMessage && entity == "CourseGroups")
+                {
+                    ShowWarningDialog($"Изменён состав групп курса «{courseName}». Список работ обновлён. Работы студентов из отвязанных групп больше не отображаются в этом окне.");
+                }
+                else if (showUpdateMessage && entity == "Course")
+                {
+                    ShowWarningDialog($"Данные курса «{courseName}» были изменены. Окно «Проверка работ» обновлено по актуальным данным.");
+                }
+
+                return true;
+            }
+
             gridSubs.SelectionChanged += (s, e) =>
             {
                 if (isRefreshingSubs) return;
@@ -1425,6 +1678,7 @@ namespace Интерпретатор_машины_Тьюринга
 
             btnCheck.Click += (s, e) =>
             {
+                if (checkWindowClosingByExternalChange) return;
                 if (gridSubs.CurrentCell != null && gridSubs.CurrentCell.RowIndex >= 0)
                 {
                     int row = gridSubs.CurrentCell.RowIndex;
@@ -1468,10 +1722,24 @@ namespace Интерпретатор_машины_Тьюринга
             Action<string, string, int> onBusChanged = (entity, action, id) =>
             {
                 if (checkForm.IsDisposed || !checkForm.IsHandleCreated) return;
-                if (entity != "Submission" && entity != "Assignment") return;
+                bool relevant = entity == "Submission"
+                                || (entity == "Assignment" && (id == assignmentId || id == 0))
+                                || (entity == "Course" && (id == courseId || id == 0))
+                                || (entity == "CourseGroups" && (id == courseId || id == 0));
+                if (!relevant) return;
                 try
                 {
-                    checkForm.BeginInvoke(new Action(async () => { try { await LoadData(); } catch { } }));
+                    checkForm.BeginInvoke(new Action(async () =>
+                    {
+                        try
+                        {
+                            if (entity == "Submission")
+                                await LoadData();
+                            else
+                                await EnsureCheckWindowStillActual(entity, action, true);
+                        }
+                        catch { }
+                    }));
                 }
                 catch { }
             };
@@ -2582,13 +2850,18 @@ namespace Интерпретатор_машины_Тьюринга
                         return;
                 }
 
+                bool loginChanged = false;
+                bool passwordChanged = false;
+                bool nameChanged = false;
+                bool groupChanged = false;
+
                 if (isEdit)
                 {
                     string origFullName = existing.FullName;
-                    bool loginChanged = newLogin != existing.Login;
-                    bool passwordChanged = !string.IsNullOrEmpty(newPwd);
-                    bool nameChanged = newName != origFullName;
-                    bool groupChanged = gid != origGroupId;
+                    loginChanged = newLogin != existing.Login;
+                    passwordChanged = !string.IsNullOrEmpty(newPwd);
+                    nameChanged = newName != origFullName;
+                    groupChanged = gid != origGroupId;
 
                     bool anyChanged = loginChanged || passwordChanged || nameChanged || groupChanged;
 
@@ -2615,10 +2888,19 @@ namespace Интерпретатор_машины_Тьюринга
                             }
                             else
                             {
-                                actionDescription =
-                                    $"Вы изменяете {changesList} студента.\n" +
-                                    "Сессия пользователя останется активной, но все его открытые окна будут автоматически закрыты, " +
-                                    "и он увидит уведомление с обновлёнными данными.";
+                                if (groupChanged)
+                                {
+                                    actionDescription =
+                                        $"Вы изменяете {changesList} студента.\n" +
+                                        "Сессия пользователя останется активной. Группа, профиль и список доступных курсов обновятся у студента через SignalR.\n" +
+                                        "Если у него открыто окно информации о задании, формулы оценки, выполнения задания или просмотра решения, он получит предупреждение именно про смену группы.";
+                                }
+                                else
+                                {
+                                    actionDescription =
+                                        $"Вы изменяете {changesList} студента.\n" +
+                                        "Сессия пользователя останется активной. ФИО обновится у него в программе через SignalR.";
+                                }
                             }
 
                             bool confirmed = ShowActiveSessionWarningDialog(
@@ -2643,7 +2925,14 @@ namespace Интерпретатор_машины_Тьюринга
 
                 if (res.IsSuccess)
                 {
-                    ShowSuccessDialog(isEdit ? $"Данные студента «{newName}» успешно обновлены." : $"Студент «{newName}» успешно создан.");
+                    string successMessage = isEdit
+                        ? (nameChanged && !loginChanged && !passwordChanged && !groupChanged
+                            ? $"ФИО студента «{newName}» успешно изменено."
+                            : groupChanged && !loginChanged && !passwordChanged && !nameChanged
+                                ? $"Группа студента «{newName}» успешно изменена."
+                            : $"Данные студента «{newName}» успешно обновлены.")
+                        : $"Студент «{newName}» успешно создан.";
+                    ShowSuccessDialog(successMessage);
                     resultOk = true;
                     isDirty = false;
                     forceClose = true;
@@ -4156,7 +4445,10 @@ namespace Интерпретатор_машины_Тьюринга
 
                 if (res.IsSuccess)
                 {
-                    ShowSuccessDialog($"Данные преподавателя «{newName}» обновлены.");
+                    string successMessage = nameChanged && !loginChanged
+                        ? $"ФИО преподавателя «{newName}» успешно изменено."
+                        : $"Данные преподавателя «{newName}» успешно обновлены.";
+                    ShowSuccessDialog(successMessage);
                     resultOk = true;
                     isDirty = false;
                     forceClose = true;
@@ -4651,17 +4943,93 @@ namespace Интерпретатор_машины_Тьюринга
         //   • В левой панели под таблицей курсов кнопки "Создать курс"/"Изменить"/"Удалить"
         //     удалены — управление курсами вынесено целиком в окно "Администрирование"
         //     (доступно только администратору).
-        //   • Под таблицей курсов оставлена единственная кнопка "📊 Формула оценки",
-        //     которая открывает окно редактирования формулы для выбранного курса.
+        //   • Кнопка "Формула оценки" перенесена в панель действий вкладки "Задания"
+        //     и стоит первой перед операциями с заданиями.
         //   • Преподаватель не имеет административных полномочий, поэтому ему теперь
         //     доступны только просмотр заданий и сводной статистики студентов плюс
         //     редактирование формулы оценки своего курса.
         // ====================================================================
+        private void ConfigureCoursesPaneToggle(SplitContainer split, Button btnToggleCourses, int defaultLeft, int leftMin, int rightMin)
+        {
+            bool isCollapsed = false;
+            int lastExpandedDistance = defaultLeft;
+            var tip = new ToolTip();
+
+            void UpdateButton()
+            {
+                btnToggleCourses.Text = isCollapsed ? ">" : "<";
+                tip.SetToolTip(btnToggleCourses, isCollapsed ? "Показать список курсов" : "Скрыть список курсов");
+            }
+
+            btnToggleCourses.Click += (s, e) =>
+            {
+                try
+                {
+                    if (!isCollapsed)
+                    {
+                        if (!split.Panel1Collapsed && split.SplitterDistance > 0)
+                            lastExpandedDistance = split.SplitterDistance;
+                        split.Panel1MinSize = 0;
+                        split.Panel1Collapsed = true;
+                        isCollapsed = true;
+                        UpdateButton();
+                        return;
+                    }
+
+                    split.Panel1Collapsed = false;
+                    int width = split.Width;
+                    int desired = lastExpandedDistance > 0 ? lastExpandedDistance : defaultLeft;
+                    int safeMax = Math.Max(25, width - rightMin - split.SplitterWidth - 1);
+                    int safeMin = Math.Min(leftMin, safeMax);
+                    split.SplitterDistance = Math.Max(safeMin, Math.Min(desired, safeMax));
+                    split.Panel1MinSize = leftMin;
+                    split.Panel2MinSize = rightMin;
+                    isCollapsed = false;
+                    UpdateButton();
+                }
+                catch { }
+            };
+
+            UpdateButton();
+        }
+
         private async void ShowTeacherUnifiedWindow()
         {
             const int LEFT_MIN = 380;
-            const int RIGHT_MIN = 630;
+            const int BASE_RIGHT_MIN = 630;
             const int DEFAULT_LEFT = 380;
+            const int TASK_BUTTON_HEIGHT = 28;
+            const int TASK_BUTTON_GAP = 5;
+            Font taskButtonFont = new Font("Segoe UI", 9);
+
+            int MeasureTaskButtonWidth(string text, int minWidth)
+            {
+                return Math.Max(minWidth, TextRenderer.MeasureText(text ?? "", taskButtonFont).Width + 34);
+            }
+
+            Button CreateTaskActionButton(string text, int width, bool enabled = true)
+            {
+                return new Button
+                {
+                    Text = text,
+                    Margin = new Padding(0, 0, TASK_BUTTON_GAP, 0),
+                    Size = new Size(width, TASK_BUTTON_HEIGHT),
+                    FlatStyle = FlatStyle.Standard,
+                    Font = taskButtonFont,
+                    Enabled = enabled
+                };
+            }
+
+            string gradingFormulaButtonText = "📊 Формула оценки";
+            string createTaskButtonText = "Создать задание";
+            int formulaButtonWidth = MeasureTaskButtonWidth(gradingFormulaButtonText, 145);
+            int createTaskButtonWidth = MeasureTaskButtonWidth(createTaskButtonText, 145);
+            int editTaskButtonWidth = MeasureTaskButtonWidth("Изменить", 90);
+            int deleteTaskButtonWidth = MeasureTaskButtonWidth("Удалить", 85);
+            int checkTaskButtonWidth = MeasureTaskButtonWidth("Проверить работы", 160);
+            int taskButtonsRequiredWidth = formulaButtonWidth + createTaskButtonWidth + editTaskButtonWidth
+                + deleteTaskButtonWidth + checkTaskButtonWidth + TASK_BUTTON_GAP * 5;
+            int rightMin = Math.Max(BASE_RIGHT_MIN, taskButtonsRequiredWidth + 30);
 
             Form form = new Form
             {
@@ -4669,7 +5037,7 @@ namespace Интерпретатор_машины_Тьюринга
                 ClientSize = new Size(1200, 700),
                 StartPosition = FormStartPosition.CenterParent,
                 BackColor = Color.White,
-                MinimumSize = new Size(LEFT_MIN + RIGHT_MIN + 40, 700)
+                MinimumSize = new Size(LEFT_MIN + rightMin + 40, 700)
             };
 
             SplitContainer split = new SplitContainer
@@ -4697,27 +5065,6 @@ namespace Интерпретатор_машины_Тьюринга
             TextBox txtSearchCourse = new TextBox { Dock = DockStyle.Top, Font = new Font("Segoe UI", 9) };
             pnlCourseSearch.Controls.Add(txtSearchCourse);
 
-            // Под таблицей курсов оставлена только кнопка "Формула оценки".
-            // Остальные операции по управлению курсами теперь живут в окне "Администрирование".
-            FlowLayoutPanel pnlCourseBtns = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Bottom,
-                Height = 50,
-                BackColor = Color.White,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
-                Padding = new Padding(0, 12, 0, 5)
-            };
-            Button btnGradingFormula = new Button
-            {
-                Text = "📊 Формула оценки",
-                Margin = new Padding(0, 0, 5, 0),
-                Size = new Size(180, 28),
-                FlatStyle = FlatStyle.Standard,
-                Enabled = false
-            };
-            pnlCourseBtns.Controls.Add(btnGradingFormula);
-
             DataGridView gridCourses = new DataGridView
             {
                 Dock = DockStyle.Fill,
@@ -4738,19 +5085,24 @@ namespace Интерпретатор_машины_Тьюринга
 
             gbCourses.Controls.Add(gridCourses);
             gbCourses.Controls.Add(pnlCourseSearch);
-            gbCourses.Controls.Add(pnlCourseBtns);
             split.Panel1.Controls.Add(gbCourses);
 
-            Label lblCourseTitle = new Label { Text = "Выберите курс слева", Font = new Font("Segoe UI", 14, FontStyle.Bold), Dock = DockStyle.Top, Height = 32 };
+            Panel pnlCourseHeader = new Panel { Dock = DockStyle.Top, Height = 32, BackColor = Color.White };
+            Button btnToggleCourses = new Button { Text = "<", Dock = DockStyle.Left, Width = 30, FlatStyle = FlatStyle.Standard, Font = new Font("Segoe UI", 9, FontStyle.Bold) };
+            Label lblCourseTitle = new Label { Text = "Выберите курс слева", Font = new Font("Segoe UI", 14, FontStyle.Bold), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0) };
+            pnlCourseHeader.Controls.Add(lblCourseTitle);
+            pnlCourseHeader.Controls.Add(btnToggleCourses);
+            ConfigureCoursesPaneToggle(split, btnToggleCourses, DEFAULT_LEFT, LEFT_MIN, rightMin);
+
             TabControl tabs = new TabControl { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9) };
             TabPage tabAssignments = new TabPage("Задания") { BackColor = Color.White };
             TabPage tabStudents = new TabPage("Студенты и оценки") { BackColor = Color.White };
             // Вкладка "Настройки курса" удалена — её функционал больше не относится
-            // к окну "Мои курсы". Формула оценки выведена в левую панель отдельной кнопкой,
+            // к окну "Мои курсы". Формула оценки выведена в панель действий вкладки "Задания",
             // а описание/архивация/привязка групп — в окно "Администрирование".
             tabs.TabPages.AddRange(new[] { tabAssignments, tabStudents });
             split.Panel2.Controls.Add(tabs);
-            split.Panel2.Controls.Add(lblCourseTitle);
+            split.Panel2.Controls.Add(pnlCourseHeader);
             form.Controls.Add(split);
 
             // ===== ВКЛАДКА "ЗАДАНИЯ" =====
@@ -4791,11 +5143,12 @@ namespace Интерпретатор_машины_Тьюринга
             ApplyModernTableStyle(gridTasks);
 
             FlowLayoutPanel pnlTaskBtns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 50, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 12, 0, 5) };
-            Button btnCreateTask = new Button { Text = "+ Создать задание", Margin = new Padding(0, 0, 5, 0), Size = new Size(150, 28), FlatStyle = FlatStyle.Standard };
-            Button btnEditTask = new Button { Text = "Изменить", Margin = new Padding(0, 0, 5, 0), Size = new Size(90, 28), FlatStyle = FlatStyle.Standard, Enabled = false };
-            Button btnDeleteTask = new Button { Text = "Удалить", Margin = new Padding(0, 0, 5, 0), Size = new Size(85, 28), FlatStyle = FlatStyle.Standard, Enabled = false };
-            Button btnCheckTask = new Button { Text = "Проверить работы", Margin = new Padding(0, 0, 5, 0), Size = new Size(160, 28), FlatStyle = FlatStyle.Standard, Enabled = false };
-            pnlTaskBtns.Controls.AddRange(new Control[] { btnCreateTask, btnEditTask, btnDeleteTask, btnCheckTask });
+            Button btnGradingFormula = CreateTaskActionButton(gradingFormulaButtonText, formulaButtonWidth, false);
+            Button btnCreateTask = CreateTaskActionButton(createTaskButtonText, createTaskButtonWidth);
+            Button btnEditTask = CreateTaskActionButton("Изменить", editTaskButtonWidth, false);
+            Button btnDeleteTask = CreateTaskActionButton("Удалить", deleteTaskButtonWidth, false);
+            Button btnCheckTask = CreateTaskActionButton("Проверить работы", checkTaskButtonWidth, false);
+            pnlTaskBtns.Controls.AddRange(new Control[] { btnGradingFormula, btnCreateTask, btnEditTask, btnDeleteTask, btnCheckTask });
             tabAssignments.Controls.Add(gridTasks);
             tabAssignments.Controls.Add(pnlTaskFilters);
             tabAssignments.Controls.Add(pnlTaskBtns);
@@ -5224,13 +5577,13 @@ namespace Интерпретатор_машины_Тьюринга
                 ShowStudentGradesWindow(studentName, c.Name, form);
             };
 
-            // Кнопка "Формула оценки" в левой панели — основной (и теперь единственный)
-            // способ открыть редактор формулы курса из этого окна.
+            // Кнопка "Формула оценки" открывает редактор формулы выбранного курса
+            // и стоит первой в панели действий вкладки "Задания".
             btnGradingFormula.Click += async (s, e) =>
             {
                 var c = FindCourse(GetSelectedCourseId());
                 if (c == null) { ShowWarningDialog("Выберите курс в списке слева."); return; }
-                ShowGradingPolicyWindow(c.Id, c.Name, c.GradingPolicy);
+                ShowGradingPolicyWindow(c.Id, c.Name, c.GradingPolicy, c.Version);
                 await LoadAllData();
             };
 
@@ -5240,11 +5593,11 @@ namespace Интерпретатор_машины_Тьюринга
                 {
                     int width = split.Width;
                     int desired = DEFAULT_LEFT;
-                    int safeMax = Math.Max(25, width - RIGHT_MIN - split.SplitterWidth - 1);
+                    int safeMax = Math.Max(25, width - rightMin - split.SplitterWidth - 1);
                     int safeMin = Math.Min(LEFT_MIN, safeMax);
                     split.SplitterDistance = Math.Max(safeMin, Math.Min(desired, safeMax));
                     split.Panel1MinSize = LEFT_MIN;
-                    split.Panel2MinSize = RIGHT_MIN;
+                    split.Panel2MinSize = rightMin;
                 }
                 catch { }
             };
@@ -5273,7 +5626,7 @@ namespace Интерпретатор_машины_Тьюринга
             };
             DataRefreshBus.Changed += onBusChanged;
 
-            form.Load += async (s, e) => { form.MinimumSize = form.Size; await LoadAllData(); };
+            form.Load += async (s, e) => { await LoadAllData(); };
             form.VisibleChanged += (s, e) => { if (!this.IsDisposed && !form.IsDisposed) this.Enabled = !form.Visible; };
             form.FormClosed += (s, e) =>
             {
@@ -5307,8 +5660,34 @@ namespace Интерпретатор_машины_Тьюринга
         private async void ShowStudentUnifiedWindow()
         {
             const int LEFT_MIN = 380;
-            const int RIGHT_MIN = 560;
+            const int BASE_RIGHT_MIN = 560;
             const int DEFAULT_LEFT = 380;
+            const int filterSearchX = 5;
+            const int filterSearchWidth = 200;
+            const int filterTypeX = 220;
+            const int filterTypeWidth = 160;
+            const int filterStatusX = 395;
+            const int filterGap = 15;
+            const int filterRightMargin = 5;
+
+            string[] statusFilterItems = { "Все", "Не сдано", "Не оценено", "Оценено" };
+            string[] gradeFilterItems = { "Все", "Отлично", "Хорошо", "Удовлетворительно", "Неудовлетворительно" };
+            Font filterFont = new Font("Segoe UI", 9);
+
+            int MeasureComboBoxWidth(IEnumerable<string> items, Font font)
+            {
+                int maxTextWidth = 0;
+                foreach (string item in items)
+                    maxTextWidth = Math.Max(maxTextWidth, TextRenderer.MeasureText(item ?? "", font).Width);
+
+                return Math.Max(70, maxTextWidth + SystemInformation.VerticalScrollBarWidth + 18);
+            }
+
+            int statusFilterWidth = MeasureComboBoxWidth(statusFilterItems, filterFont);
+            int gradeFilterWidth = MeasureComboBoxWidth(gradeFilterItems, filterFont);
+            int gradeFilterX = filterStatusX + statusFilterWidth + filterGap;
+            int filtersRequiredWidth = gradeFilterX + gradeFilterWidth + filterRightMargin;
+            int rightMin = Math.Max(BASE_RIGHT_MIN, filtersRequiredWidth + 20);
 
             Form form = new Form
             {
@@ -5316,7 +5695,7 @@ namespace Интерпретатор_машины_Тьюринга
                 ClientSize = new Size(1200, 700),
                 StartPosition = FormStartPosition.CenterParent,
                 BackColor = Color.White,
-                MinimumSize = new Size(LEFT_MIN + RIGHT_MIN + 40, 700)
+                MinimumSize = new Size(LEFT_MIN + rightMin + 40, 700)
             };
 
             SplitContainer split = new SplitContainer
@@ -5356,13 +5735,26 @@ namespace Интерпретатор_машины_Тьюринга
             gbCourses.Controls.Add(pnlCourseSearch);
             split.Panel1.Controls.Add(gbCourses);
 
+            Panel pnlCourseHeader = new Panel { Dock = DockStyle.Top, Height = 32, BackColor = Color.White };
+            Button btnToggleCourses = new Button
+            {
+                Text = "<",
+                Dock = DockStyle.Left,
+                Width = 30,
+                FlatStyle = FlatStyle.Standard,
+                Font = new Font("Segoe UI", 9, FontStyle.Bold)
+            };
             Label lblCourseTitle = new Label
             {
                 Text = "Выберите курс слева",
                 Font = new Font("Segoe UI", 14, FontStyle.Bold),
-                Dock = DockStyle.Top,
-                Height = 32
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(8, 0, 0, 0)
             };
+            pnlCourseHeader.Controls.Add(lblCourseTitle);
+            pnlCourseHeader.Controls.Add(btnToggleCourses);
+            ConfigureCoursesPaneToggle(split, btnToggleCourses, DEFAULT_LEFT, LEFT_MIN, rightMin);
 
             Panel pnlContent = new Panel
             {
@@ -5379,24 +5771,47 @@ namespace Интерпретатор_машины_Тьюринга
             Label lblFinal = new Label { Text = "Итог: —", Location = new Point(260, 32), AutoSize = true, Font = new Font("Segoe UI", 11, FontStyle.Bold) };
             pnlStats.Controls.AddRange(new Control[] { lblTotal, lblSubmitted, lblGraded, lblAvg, lblFinal });
 
-            Panel pnlFilters = new Panel { Dock = DockStyle.Top, Height = 60, BackColor = Color.White, Padding = new Padding(5, 5, 5, 5) };
-            Label lblSearch = new Label { Text = "Поиск:", Location = new Point(5, 5), AutoSize = true };
-            TextBox txtTaskSearch = new TextBox { Location = new Point(5, 25), Width = 200, Font = new Font("Segoe UI", 9) };
+            const int statsLeftX = 5;
+            const int statsTopY = 5;
+            const int statsRowGap = 25;
+            const int statsColumnGap = 40;
 
-            Label lblType = new Label { Text = "Тип:", Location = new Point(220, 5), AutoSize = true };
-            ComboBox cbType = new ComboBox { Location = new Point(220, 25), Width = 160, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 9) };
+            void ArrangeStatsLabels()
+            {
+                int leftColumnWidth = Math.Max(
+                    TextRenderer.MeasureText(lblTotal.Text ?? "", lblTotal.Font).Width,
+                    Math.Max(
+                        TextRenderer.MeasureText(lblSubmitted.Text ?? "", lblSubmitted.Font).Width,
+                        TextRenderer.MeasureText(lblGraded.Text ?? "", lblGraded.Font).Width));
+                int rightColumnX = statsLeftX + leftColumnWidth + statsColumnGap;
+
+                lblTotal.Location = new Point(statsLeftX, statsTopY);
+                lblSubmitted.Location = new Point(statsLeftX, statsTopY + statsRowGap);
+                lblGraded.Location = new Point(statsLeftX, statsTopY + statsRowGap * 2);
+                lblAvg.Location = new Point(rightColumnX, statsTopY);
+                lblFinal.Location = new Point(rightColumnX, statsTopY + statsRowGap + 2);
+            }
+
+            ArrangeStatsLabels();
+
+            Panel pnlFilters = new Panel { Dock = DockStyle.Top, Height = 60, BackColor = Color.White, Padding = new Padding(5, 5, 5, 5) };
+            Label lblSearch = new Label { Text = "Поиск:", Location = new Point(filterSearchX, 5), AutoSize = true };
+            TextBox txtTaskSearch = new TextBox { Location = new Point(filterSearchX, 25), Width = filterSearchWidth, Font = new Font("Segoe UI", 9) };
+
+            Label lblType = new Label { Text = "Тип:", Location = new Point(filterTypeX, 5), AutoSize = true };
+            ComboBox cbType = new ComboBox { Location = new Point(filterTypeX, 25), Width = filterTypeWidth, DropDownStyle = ComboBoxStyle.DropDownList, Font = filterFont };
             cbType.Items.AddRange(new[] { "Все", "Домашняя работа", "Лабораторная работа", "Самостоятельная работа", "Контрольная работа", "Экзамен" });
             cbType.SelectedIndex = 0;
 
-            Label lblStatus = new Label { Text = "Статус:", Location = new Point(395, 5), AutoSize = true };
-            ComboBox cbStatus = new ComboBox { Location = new Point(395, 25), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 9) };
-            // НОВЫЕ статусы для студента: "Не сдано", "Не оценено", "Оценено", "Срок вышел"
-            cbStatus.Items.AddRange(new[] { "Все", "Не сдано", "Не оценено", "Оценено", "Срок вышел" });
+            Label lblStatus = new Label { Text = "Статус:", Location = new Point(filterStatusX, 5), AutoSize = true };
+            ComboBox cbStatus = new ComboBox { Location = new Point(filterStatusX, 25), Width = statusFilterWidth, DropDownStyle = ComboBoxStyle.DropDownList, Font = filterFont };
+            // Статусы для студента берутся из Submissions: "Не сдано", "Не оценено", "Оценено".
+            cbStatus.Items.AddRange(statusFilterItems);
             cbStatus.SelectedIndex = 0;
 
-            Label lblGrade = new Label { Text = "Оценка:", Location = new Point(550, 5), AutoSize = true };
-            ComboBox cbGrade = new ComboBox { Location = new Point(550, 25), Width = 120, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 9) };
-            cbGrade.Items.AddRange(new[] { "Все", "С оценкой", "Без оценки" });
+            Label lblGrade = new Label { Text = "Оценка:", Location = new Point(gradeFilterX, 5), AutoSize = true };
+            ComboBox cbGrade = new ComboBox { Location = new Point(gradeFilterX, 25), Width = gradeFilterWidth, DropDownStyle = ComboBoxStyle.DropDownList, Font = filterFont };
+            cbGrade.Items.AddRange(gradeFilterItems);
             cbGrade.SelectedIndex = 0;
 
             pnlFilters.Controls.AddRange(new Control[] { lblSearch, txtTaskSearch, lblType, cbType, lblStatus, cbStatus, lblGrade, cbGrade });
@@ -5432,7 +5847,7 @@ namespace Интерпретатор_машины_Тьюринга
             pnlContent.Controls.Add(pnlStats);
 
             split.Panel2.Controls.Add(pnlContent);
-            split.Panel2.Controls.Add(lblCourseTitle);
+            split.Panel2.Controls.Add(pnlCourseHeader);
             form.Controls.Add(split);
 
             List<Course> myCourses = new List<Course>();
@@ -5453,9 +5868,22 @@ namespace Интерпретатор_машины_Тьюринга
             {
                 if (a.SubmissionStatus == "Оценено") return "Оценено";
                 if (a.SubmissionStatus == "Не оценено") return "Не оценено";
-                // "Не сдано" или null
-                if (DateTime.Now >= a.Deadline) return "Срок вышел";
                 return "Не сдано";
+            }
+
+            bool GradeMatchesFilter(int? grade, string filterGrade)
+            {
+                if (filterGrade == "Все") return true;
+                if (!grade.HasValue) return false;
+
+                switch (filterGrade)
+                {
+                    case "Отлично": return grade.Value >= 8 && grade.Value <= 10;
+                    case "Хорошо": return grade.Value >= 6 && grade.Value <= 7;
+                    case "Удовлетворительно": return grade.Value >= 4 && grade.Value <= 5;
+                    case "Неудовлетворительно": return grade.Value >= 0 && grade.Value <= 3;
+                    default: return true;
+                }
             }
 
             int? GetSelectedCourseId() => selectedCourseId;
@@ -5575,8 +6003,7 @@ namespace Интерпретатор_машины_Тьюринга
                         var perfMatch = perfRows.FirstOrDefault(p => p.Task == a.Title && p.Type == a.Type);
                         int? gradeValue = perfMatch?.Grade;
 
-                        if (filterGrade == "С оценкой" && !gradeValue.HasValue) continue;
-                        if (filterGrade == "Без оценки" && gradeValue.HasValue) continue;
+                        if (!GradeMatchesFilter(gradeValue, filterGrade)) continue;
 
                         int idx = gridTasks.Rows.Add(
                             a.Title ?? "(без названия)",
@@ -5597,6 +6024,7 @@ namespace Интерпретатор_машины_Тьюринга
                 catch { }
                 finally
                 {
+                    ArrangeStatsLabels();
                     isRefreshingTasks = false;
                     btnOpenTask.Enabled = gridTasks.SelectedRows.Count > 0;
                 }
@@ -5618,6 +6046,7 @@ namespace Интерпретатор_машины_Тьюринга
                     lblGraded.Text = "Оценено: —";
                     lblAvg.Text = "Сформированная оценка: —";
                     lblFinal.Text = "Итог: —";
+                    ArrangeStatsLabels();
                     return;
                 }
                 lblCourseTitle.Text = $"📘 {c.Name}";
@@ -5730,11 +6159,11 @@ namespace Интерпретатор_машины_Тьюринга
                 {
                     int width = split.Width;
                     int desired = DEFAULT_LEFT;
-                    int safeMax = Math.Max(25, width - RIGHT_MIN - split.SplitterWidth - 1);
+                    int safeMax = Math.Max(25, width - rightMin - split.SplitterWidth - 1);
                     int safeMin = Math.Min(LEFT_MIN, safeMax);
                     split.SplitterDistance = Math.Max(safeMin, Math.Min(desired, safeMax));
                     split.Panel1MinSize = LEFT_MIN;
-                    split.Panel2MinSize = RIGHT_MIN;
+                    split.Panel2MinSize = rightMin;
                 }
                 catch { }
             };
@@ -5759,6 +6188,7 @@ namespace Интерпретатор_машины_Тьюринга
             form.FormClosed += (s, e) =>
             {
                 DataRefreshBus.Changed -= onBusChanged;
+                filterFont.Dispose();
                 if (!this.IsDisposed) this.Enabled = true;
             };
             form.Show(this);

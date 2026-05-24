@@ -53,6 +53,7 @@ public class UpdateUserDto
 public class UpdateGradingDto
 {
     public string Policy { get; set; } = "";
+    public int Version { get; set; }
 }
 
 public class CreateAssignmentDto

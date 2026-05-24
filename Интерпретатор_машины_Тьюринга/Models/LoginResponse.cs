@@ -2,6 +2,7 @@
 {
     public class LoginResponse
     {
+        public int Id { get; set; }
         public string SessionId { get; set; }
         public string Role { get; set; }
         public string FullName { get; set; }

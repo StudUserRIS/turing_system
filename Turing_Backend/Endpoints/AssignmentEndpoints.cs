@@ -1,5 +1,6 @@
 // Turing_Backend/Endpoints/AssignmentEndpoints.cs
 using Dapper;
+using System.Data;
 using Turing_Backend.Common;
 using Turing_Backend.Database;
 using Turing_Backend.Dtos;
@@ -27,6 +28,22 @@ public static class AssignmentEndpoints
         {
             return status == "Опубликовано" || status == "Архив";
         }
+
+        static async Task<bool> StudentHasAssignmentAccessAsync(IDbConnection db, int assignmentId, int studentId)
+        {
+            var count = await db.ExecuteScalarAsync<int>(@"
+                SELECT COUNT(1)
+                FROM Assignments a
+                JOIN Users u ON u.Id = @studentId
+                JOIN CourseGroups cg ON cg.CourseId = a.CourseId AND cg.GroupId = u.GroupId
+                WHERE a.Id = @assignmentId",
+                new { assignmentId, studentId });
+            return count > 0;
+        }
+
+        static IResult StudentGroupChangedResult(string action)
+            => Common.ApiResults.Conflict("StudentGroupChanged",
+                $"Администратор изменил вашу группу. {action} невозможно, потому что это задание больше недоступно для вашей текущей группы. Список «Мои курсы» будет обновлён.");
 
         app.MapGet("/api/assignments/my", async (HttpContext ctx, DbConnectionFactory dbFactory) =>
         {
@@ -273,11 +290,12 @@ public static class AssignmentEndpoints
                        0 as IsBeingChecked, NULL::timestamp as CheckStartedAt,
                        CASE WHEN s.AssignmentConfigVersion <> a.ConfigVersion THEN 1 ELSE 0 END as IsOutdated,
                        s.AssignmentConfigVersion,
-                       u.FullName as StudentName, g.Name as GroupName
+                       u.FullName as StudentName, g.Name as GroupName, g.Id as GroupId
                 FROM Submissions s
                 JOIN Assignments a ON s.AssignmentId = a.Id
                 JOIN Users u ON s.StudentId = u.Id
-                LEFT JOIN Groups g ON u.GroupId = g.Id
+                JOIN Groups g ON u.GroupId = g.Id
+                JOIN CourseGroups cg ON cg.CourseId = a.CourseId AND cg.GroupId = g.Id
                 WHERE s.AssignmentId = @assignmentId AND s.Status IN ('Не оценено', 'Оценено')", new { assignmentId });
             return Results.Ok(subs);
         });
@@ -293,6 +311,7 @@ public static class AssignmentEndpoints
                 WHERE a.Id = @Id", new { Id = id });
             if (assignment == null)
                 return Common.ApiResults.Gone("AssignmentDeleted", "Задание удалено.");
+
             return Results.Ok(new
             {
                 Id = (int)assignment.id,
@@ -359,6 +378,9 @@ public static class AssignmentEndpoints
             if (courseArchived == 1)
                 return Common.ApiResults.Conflict("CourseArchived",
                     "Курс этого задания был отправлен в архив. Сохранение работ по нему больше невозможно.");
+
+            if (!await StudentHasAssignmentAccessAsync(db, id, studentId))
+                return StudentGroupChangedResult("Сохранение решения");
 
             // Дедлайн: после дедлайна студент не может ни сохранять, ни редактировать.
             if (DateTime.Now >= assignment.Deadline)
@@ -479,6 +501,9 @@ public static class AssignmentEndpoints
                 return Common.ApiResults.Conflict("AssignmentClosed",
                     $"Задание «{assignment.Title}» сейчас недоступно (находится в архиве). Сдача невозможна.");
 
+            if (!await StudentHasAssignmentAccessAsync(db, id, studentId))
+                return StudentGroupChangedResult("Отправка решения");
+
             if (DateTime.Now >= assignment.Deadline)
                 return Common.ApiResults.Conflict("DeadlineExpired",
                     $"Срок сдачи задания «{assignment.Title}» истёк {assignment.Deadline:dd.MM.yyyy HH:mm}. Сдача больше невозможна.");
@@ -537,6 +562,9 @@ public static class AssignmentEndpoints
             if (assignment.Status != "Опубликовано")
                 return Common.ApiResults.Conflict("AssignmentClosed",
                     $"Задание «{assignment.Title}» сейчас недоступно (находится в архиве). Отозвать работу нельзя.");
+
+            if (!await StudentHasAssignmentAccessAsync(db, id, studentId))
+                return StudentGroupChangedResult("Отзыв работы");
 
             if (DateTime.Now >= assignment.Deadline)
                 return Common.ApiResults.Conflict("DeadlineExpired",
@@ -597,6 +625,9 @@ public static class AssignmentEndpoints
             if (assignment.Status != "Опубликовано")
                 return Common.ApiResults.Conflict("AssignmentClosed",
                     $"Задание «{assignment.Title}» сейчас недоступно (находится в архиве).");
+
+            if (!await StudentHasAssignmentAccessAsync(db, id, studentId))
+                return StudentGroupChangedResult("Сброс решения");
 
             if (DateTime.Now >= assignment.Deadline)
                 return Common.ApiResults.Conflict("DeadlineExpired",

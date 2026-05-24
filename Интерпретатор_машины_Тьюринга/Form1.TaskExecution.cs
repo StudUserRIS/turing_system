@@ -223,21 +223,20 @@ namespace Интерпретатор_машины_Тьюринга
         // ──────────────────────────────────────────────────────────
         private void SetupTaskExecutionButtons()
         {
-            if (btnDraftTop != null) return;
+            if (btnReturnTop != null) return;
             int rightEdge = this.ClientSize.Width;
 
             btnReturnTop = new Button { Text = "Вернуться", Width = 90, Height = 25, Top = 0, Left = rightEdge - 90, Anchor = AnchorStyles.Top | AnchorStyles.Right, Visible = false };
             ApplyTextButtonStyle(btnReturnTop);
             btnSubmitTop = new Button { Text = "Сохранить решение", Width = 150, Height = 25, Top = 0, Left = btnReturnTop.Left - 150, Anchor = AnchorStyles.Top | AnchorStyles.Right, Visible = false };
             ApplyTextButtonStyle(btnSubmitTop);
-            btnDraftTop = new Button { Text = "Сохранить и продолжить", Width = 170, Height = 25, Top = 0, Left = btnSubmitTop.Left - 170, Anchor = AnchorStyles.Top | AnchorStyles.Right, Visible = false };
-            ApplyTextButtonStyle(btnDraftTop);
-            btnResetSolutionTop = new Button { Text = "Сбросить решение", Width = 130, Height = 25, Top = 0, Left = btnDraftTop.Left - 130, Anchor = AnchorStyles.Top | AnchorStyles.Right, Visible = false };
+            btnDraftTop = new Button { Visible = false };
+            btnResetSolutionTop = new Button { Text = "Сбросить решение", Width = 130, Height = 25, Top = 0, Left = btnSubmitTop.Left - 130, Anchor = AnchorStyles.Top | AnchorStyles.Right, Visible = false };
             ApplyTextButtonStyle(btnResetSolutionTop);
             btnRevokeTop = new Button { Text = "Отозвать работу", Width = 140, Height = 25, Top = 0, Left = btnReturnTop.Left - 140, Anchor = AnchorStyles.Top | AnchorStyles.Right, Visible = false };
             ApplyTextButtonStyle(btnRevokeTop);
 
-            void DisableExecutionButtons() { if (btnDraftTop != null) btnDraftTop.Enabled = false; if (btnSubmitTop != null) btnSubmitTop.Enabled = false; if (btnResetSolutionTop != null) btnResetSolutionTop.Enabled = false; if (btnRevokeTop != null) btnRevokeTop.Enabled = false; }
+            void DisableExecutionButtons() { if (btnSubmitTop != null) btnSubmitTop.Enabled = false; if (btnResetSolutionTop != null) btnResetSolutionTop.Enabled = false; if (btnRevokeTop != null) btnRevokeTop.Enabled = false; }
 
             async System.Threading.Tasks.Task<bool> EnsureExecutionStillAvailable()
             {
@@ -263,7 +262,7 @@ namespace Интерпретатор_машины_Тьюринга
                     DataRefreshBus.Raise("Submission", "Updated", activeAssignmentId.Value);
                     ShowSuccessDialog("Работа отозвана. Теперь вы можете редактировать решение и снова его сохранить.");
                     btnRevokeTop.Visible = false;
-                    btnDraftTop.Visible = btnSubmitTop.Visible = btnResetSolutionTop.Visible = true;
+                    btnSubmitTop.Visible = btnResetSolutionTop.Visible = true;
                     this.Text = this.Text.Replace("Просмотр работы", "Выполнение задания");
                     isTaskReadOnlyMode = false;
                     UnlockInterpreter();
@@ -352,16 +351,16 @@ namespace Интерпретатор_машины_Тьюринга
 
             btnReturnTop.Click += (s, e) =>
             {
-                if (isTaskExecutionDirty && !isTaskReadOnlyMode && btnDraftTop.Enabled)
+                if (isTaskExecutionDirty && !isTaskReadOnlyMode && btnSubmitTop.Enabled)
                 {
                     if (!ShowConfirmDialog("У вас есть несохранённые изменения. Выйти без сохранения?\n\nНесохранённое решение будет потеряно.", "Внимание")) return;
                 }
                 ExitTaskExecutionMode();
             };
 
-            this.Controls.Add(btnReturnTop); this.Controls.Add(btnSubmitTop); this.Controls.Add(btnDraftTop);
+            this.Controls.Add(btnReturnTop); this.Controls.Add(btnSubmitTop);
             this.Controls.Add(btnResetSolutionTop); this.Controls.Add(btnRevokeTop);
-            btnReturnTop.BringToFront(); btnSubmitTop.BringToFront(); btnDraftTop.BringToFront();
+            btnReturnTop.BringToFront(); btnSubmitTop.BringToFront();
             btnResetSolutionTop.BringToFront(); btnRevokeTop.BringToFront();
         }
 
@@ -392,11 +391,11 @@ namespace Интерпретатор_машины_Тьюринга
             if (btnExecution != null) btnExecution.Enabled = true;
 
             btnReturnTop.Visible            = true;
-            btnDraftTop.Visible             = !isReadOnlyMode;
+            btnDraftTop.Visible             = false;
             btnSubmitTop.Visible            = !isReadOnlyMode;
             btnResetSolutionTop.Visible     = !isReadOnlyMode;
             btnRevokeTop.Visible            = isReadOnlyMode && canRevoke;
-            btnDraftTop.Enabled             = !isReadOnlyMode;
+            btnDraftTop.Enabled             = false;
             btnSubmitTop.Enabled            = !isReadOnlyMode;
             btnResetSolutionTop.Enabled     = !isReadOnlyMode;
             btnRevokeTop.Enabled            = isReadOnlyMode && canRevoke;

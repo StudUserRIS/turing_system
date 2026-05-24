@@ -137,7 +137,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_3",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_5",
     "RelativePath": "api/assignments",
     "HttpMethod": "POST",
     "IsController": false,
@@ -159,7 +159,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_6",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_8",
     "RelativePath": "api/assignments/{assignmentId:int}/submissions",
     "HttpMethod": "GET",
     "IsController": false,
@@ -181,7 +181,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_4",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_6",
     "RelativePath": "api/assignments/{id:int}",
     "HttpMethod": "PUT",
     "IsController": false,
@@ -208,7 +208,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_5",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_7",
     "RelativePath": "api/assignments/{id:int}",
     "HttpMethod": "DELETE",
     "IsController": false,
@@ -230,7 +230,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_9",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_11",
     "RelativePath": "api/assignments/{id:int}/draft",
     "HttpMethod": "POST",
     "IsController": false,
@@ -257,7 +257,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_8",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_10",
     "RelativePath": "api/assignments/{id:int}/mysubmission",
     "HttpMethod": "GET",
     "IsController": false,
@@ -279,7 +279,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_12",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_14",
     "RelativePath": "api/assignments/{id:int}/reset",
     "HttpMethod": "POST",
     "IsController": false,
@@ -301,7 +301,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_11",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_13",
     "RelativePath": "api/assignments/{id:int}/revoke",
     "HttpMethod": "POST",
     "IsController": false,
@@ -323,7 +323,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_7",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_9",
     "RelativePath": "api/assignments/{id:int}/state",
     "HttpMethod": "GET",
     "IsController": false,
@@ -345,7 +345,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_10",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_12",
     "RelativePath": "api/assignments/{id:int}/submit",
     "HttpMethod": "POST",
     "IsController": false,
@@ -367,7 +367,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_2",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_4",
     "RelativePath": "api/assignments/my",
     "HttpMethod": "GET",
     "IsController": false,
@@ -812,7 +812,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_14",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_16",
     "RelativePath": "api/Submissions/{id:int}",
     "HttpMethod": "PUT",
     "IsController": false,
@@ -841,7 +841,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_15",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_17",
     "RelativePath": "api/Submissions/{id:int}/comment",
     "HttpMethod": "PUT",
     "IsController": false,
@@ -870,7 +870,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_13",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_15",
     "RelativePath": "api/Submissions/{id:int}/start-check",
     "HttpMethod": "POST",
     "IsController": false,
@@ -892,7 +892,7 @@
   },
   {
     "ContainingType": "Turing_Backend.Endpoints.AssignmentEndpoints\u002B\u003C\u003Ec",
-    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_16",
+    "Method": "\u003CMapAssignmentEndpoints\u003Eb__0_18",
     "RelativePath": "api/Submissions/{id:int}/unaccept",
     "HttpMethod": "POST",
     "IsController": false,
